@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task Earn</title>
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif}
+body{margin:0;padding:16px;background:#14213d;color:#fff}
+main{max-width:440px;margin:20px auto}
+input,button{font-size:16px;padding:12px;border-radius:8px;border:0}
+input{width:100%;margin-bottom:10px}
+button{background:#fca311;color:#14213d;font-weight:700}
+.item{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#fff;color:#14213d;padding:10px;margin-bottom:8px;border-radius:8px;word-break:break-all}
+.bal{font-size:32px;font-weight:700;margin:10px 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<form id="authForm">
+  <h2>Task Earn</h2>
+  <input id="email" type="email" placeholder="Email" required>
+  <input id="pass" type="password" placeholder="Password (6+ akshar)" minlength="6" required>
+  <button value="login">Login</button>
+  <button value="signup">Naya account</button>
+</form>
+<section id="panel" hidden>
+  <p id="who"></p>
+  <div class="bal" id="bal">₹0</div>
+  <button id="redeem" disabled>₹10 ka code lo</button>
+  <h3>Tasks</h3>
+  <iframe id="wall" title="Tasks" style="width:100%;height:70vh;border:0;border-radius:8px;background:#fff" sandbox="allow-popups allow-same-origin allow-scripts allow-forms allow-top-navigation-by-user-activation allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+  <h3>Mere codes</h3>
+  <div id="mine"></div>
+  <button id="logout">Logout</button>
+</section>
+<p id="msg" role="status"></p>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, query, where, limit, writeBatch, runTransaction, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+const app = initializeApp({
+  apiKey: "AIzaSyDDrD0iBiKB3Su4zfJpi63_L9hxO0wfKu8",
+  authDomain: "earning-web-1ac74.firebaseapp.com",
+  projectId: "earning-web-1ac74",
+  storageBucket: "earning-web-1ac74.firebasestorage.app",
+  messagingSenderId: "785998217021",
+  appId: "1:785998217021:web:98d3612f5d2cc68af70f54"
+});
+const auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const say = t => $("msg").textContent = t;
+const item = (text, btn) => {
+  const d = document.createElement("div"); d.className = "item";
+  const s = document.createElement("span"); s.textContent = text; d.append(s);
+  if (btn) d.append(btn);
+  return d;
+};
+let stops = [];
+$("logout").onclick = () => signOut(auth);
+// CPA tasks aur balance badhane ka kaam baad mein server se judega
+const userRef = uid => doc(db, "users", uid);
+async function ensureUser(u) {
+  if (!(await getDoc(userRef(u.uid))).exists())
+    await setDoc(userRef(u.uid), { email: u.email, balance: 0 });
+}
+$("authForm").onsubmit = async e => {
+  e.preventDefault(); say("");
+  const fn = e.submitter?.value === "signup" ? createUserWithEmailAndPassword : signInWithEmailAndPassword;
+  try { await fn(auth, $("email").value.trim(), $("pass").value); }
+  catch (err) { say("Nahi hua: " + err.code); }
+};
+$("redeem").onclick = async () => {
+  say(""); $("redeem").disabled = true;
+  const uid = auth.currentUser.uid;
+  try {
+    const found = await getDocs(query(collection(db, "codes"), where("used", "==", false), limit(1)));
+    if (found.empty) return say("Abhi koi code nahi hai.");
+    const codeRef = found.docs[0].ref;
+    await runTransaction(db, async tx => {
+      const u = await tx.get(userRef(uid));
+      if (u.data().balance < 10) throw new Error("Balance kam hai");
+      tx.update(userRef(uid), { balance: u.data().balance - 10, lastCode: codeRef.id });
+      tx.update(codeRef, { used: true, usedBy: uid, usedAt: serverTimestamp() });
+    });
+    say("Code mil gaya!");
+  } catch (err) { say("Nahi hua: " + (err.code || err.message)); }
+  finally {
+    const u = await getDoc(userRef(uid));
+    $("redeem").disabled = u.data().balance < 10;
+  }
+};
+onAuthStateChanged(auth, async user => {
+  $("authForm").hidden = !!user; $("panel").hidden = !user;
+  stops.forEach(f => f()); stops = [];
+  if (!user) return;
+  $("who").textContent = user.email;
+  $("wall").src = "https://www.directcpi.com/wall/PBOdMNkr?subid=" + user.uid;
+  try { await ensureUser(user); } catch (err) { return say("Account nahi bana: " + err.code); }
+  stops.push(onSnapshot(userRef(user.uid), s => {
+    const b = s.data()?.balance || 0;
+    $("bal").textContent = "₹" + b;
+    $("redeem").disabled = b < 10;
+  }));
+  stops.push(onSnapshot(query(collection(db, "codes"), where("usedBy", "==", user.uid)), async snap => {
+    const rows = await Promise.all(snap.docs.map(async d =>
+      item((await getDoc(doc(db, "secrets", d.id))).data()?.code || "?")));
+    $("mine").replaceChildren(...rows);
+  }, err => say("Codes nahi khule: " + err.code)));
+});
+</script>
+</body>
+</html>
